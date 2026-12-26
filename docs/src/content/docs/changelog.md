@@ -6,6 +6,15 @@ category: Reference
 summary: What changed in each agentscript release.
 ---
 
+## v0.5.2 (2026-12-26)
+
+- The search index never takes more than 500 MB on disk. It keeps the most recently active sessions, and search reads the rest from their transcripts, so results stay complete.
+- The first `search` or `index` command after upgrading removes the index that earlier versions left behind.
+- Search no longer skips sessions that contain NUL bytes, and finds some matches it used to miss. It no longer uses `rg`, so results do not depend on whether it is installed.
+- Codex sessions named with two IDs are found by either one.
+- Codex's `archived_sessions` folder is part of default discovery, so archived sessions appear in `list`, `search`, the picker and session ID lookup.
+- `index status` and `index rebuild` show the index size and its limit.
+
 ## v0.5.1 (2026-12-26)
 
 - Every command that takes or finds a transcript now reads the `.jsonl.zst` files that Codex makes from sessions idle for a week. They are decoded in memory and never unpacked on disk.
