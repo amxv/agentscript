@@ -6,6 +6,14 @@ category: Reference
 summary: What changed in each agentscript release.
 ---
 
+## v0.5.1 (2026-12-26)
+
+- Every command that takes or finds a transcript now reads the `.jsonl.zst` files that Codex makes from sessions idle for a week. They are decoded in memory and never unpacked on disk.
+- A path to one form opens the other when only that one exists, so `.jsonl` paths saved before Codex compressed the session keep working.
+- `list`, `search` and session ID lookup include compressed sessions. The first search over a long history takes longer, and a term that matches many sessions can grow the search index to several gigabytes. `--since` and `--project` narrow both.
+- A damaged compressed session gives a clear error and does not stop other sessions from being listed or searched.
+- Releases no longer include a binary for Intel Macs. macOS needs Apple silicon.
+
 ## v0.5.0 (2026-11-25)
 
 - Added Antigravity CLI support (`--provider antigravity`) with parity across `open`, `slice`, `handoff`, `search`, `list`, session ID lookup, `compactions`, and change and command activity.
