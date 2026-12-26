@@ -78,15 +78,20 @@ agentscript open --latest 1
 agentscript list --latest 20
 ```
 
-Run `agentscript open` with no path to launch the latest-transcript picker. Discovery uses `$CLAUDE_CONFIG_DIR/projects` and `$CODEX_HOME/sessions` when those directories exist. Otherwise, it falls back to:
+Run `agentscript open` with no path to launch the latest-transcript picker. Discovery uses `$CLAUDE_CONFIG_DIR/projects`, and `$CODEX_HOME/sessions` with `$CODEX_HOME/archived_sessions`, when those directories exist. Otherwise, it falls back to:
 
 ```bash
 ~/.claude/projects
 ~/.codex/sessions
+~/.codex/archived_sessions
 ~/.gemini/antigravity-cli/brain
 ```
 
 Codex compresses a session that has been idle for a week from `.jsonl` to `.jsonl.zst`, and restores the plain file when you resume it. Discovery, search and session ID lookup cover both. A path to one form opens the other when only that one exists, so paths saved before compression keep working. When both exist, an explicit path opens the file it names, and discovery lists the session once using the plain file, because that is the one Codex reads and appends to. Compressed sessions are decoded in memory and never unpacked on disk.
+
+Sessions you archive in Codex stay in `list`, search, the picker, and session ID lookup. A session that is in both Codex folders appears once, as the one in `sessions`.
+
+Codex can continue a thread in a new file, named `rollout-<time>-<thread-id>_<rollout-id>.jsonl`. Either ID finds it. The thread ID opens the latest file of the thread, as Codex does, and a note on stderr names the earlier ones. An ID that several sessions share is reported as ambiguous.
 
 Antigravity keeps one directory per conversation UUID. On macOS and Linux the log is `$HOME/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`. On Windows it is `%USERPROFILE%\.gemini\antigravity-cli\brain\<uuid>\.system_generated\logs\transcript.jsonl`. Discovery prefers the populated `transcript_full.jsonl` in that directory, which includes reasoning and longer results, and skips duplicate chunks. For a custom ACP profile or Gemini directory, pass the corresponding `brain` directory with `--roots`. [Google's transcript path reference](https://antigravity.google/docs/hooks/) and [platform-specific CLI directories](https://antigravity.google/docs/remote-control/).
 
@@ -259,9 +264,11 @@ agentscript search YOLO --case-sensitive
 
 Results are grouped by session and include matching stable block indexes plus both a ready-to-run `agentscript handoff ...` continuation command and an `agentscript open ... --around <index>` inspection command. `--limit` controls how many matching sessions are printed and `--hits` controls matches shown per session. `--latest N` is an explicit history filter rather than the default search scope.
 
-Search uses an incremental normalized cache. Each indexed session gets a small metadata marker, a normalized text sidecar for fast candidate lookup, and a compressed structured block cache used to verify exact search semantics. Uncached history is candidate-filtered first and only matching transcripts are parsed. If `rg` is installed it is used as an accelerator for the index and for plain transcripts. Compressed Codex sessions are always scanned by agentscript itself, so the first search over a long history reads all of it. A term that matches many sessions also has to index them, and the index can grow to several gigabytes. `--since` and `--project` narrow both.
+Search gives the same results whether or not a session is indexed. The index is a cache that saves parsing: each session that a search had to parse is stored as one compressed file of normalized text. Sessions that are not in it are scanned from their transcripts, plain or compressed, and only those that could match are parsed. Search does not need `rg` or any other tool.
 
-Inspect or prebuild the normalized cache:
+The index never takes more than 500 MB on disk. It keeps the most recently active sessions and drops the oldest first. A search over all history reads the rest from disk each time, so `--since`, `--project`, and `--latest` make it faster. After an upgrade, the first `search` or `index` command removes the larger index of earlier versions.
+
+Inspect or prebuild the index. `status` shows its size and the limit:
 
 ```bash
 agentscript index status

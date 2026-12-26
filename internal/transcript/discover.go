@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,6 +65,7 @@ func DiscoverSources(limit int, provider Provider, sources []SessionSource) ([]S
 			return skip
 		})
 	}
+	sessions = dropArchivedCopies(sessions)
 	sort.Slice(sessions, func(i, j int) bool { return sessions[i].ModTime.After(sessions[j].ModTime) })
 	if limit > 0 && len(sessions) > limit {
 		sessions = sessions[:limit]
@@ -125,7 +127,8 @@ func discoverTranscript(path string, hint Provider, metadata map[string]map[stri
 func DefaultSources() []SessionSource {
 	return []SessionSource{
 		{Path: configSubdir("CLAUDE_CONFIG_DIR", "projects", "~/.claude/projects"), Provider: ProviderClaude},
-		{Path: configSubdir("CODEX_HOME", "sessions", "~/.codex/sessions"), Provider: ProviderCodex},
+		{Path: codexSubdir("sessions"), Provider: ProviderCodex},
+		{Path: codexSubdir(codexArchive), Provider: ProviderCodex},
 		{Path: antigravityRoot(), Provider: ProviderAntigravity},
 	}
 }
@@ -158,7 +161,7 @@ func DefaultClaudeRoots() []string {
 }
 
 func DefaultCodexRoots() []string {
-	return []string{DefaultSources()[1].Path}
+	return []string{codexSubdir("sessions"), codexSubdir(codexArchive)}
 }
 
 func providerFromPath(path string) Provider {
@@ -166,7 +169,7 @@ func providerFromPath(path string) Provider {
 	if strings.Contains(normalized, "/.claude/") || strings.Contains(normalized, "/claude/projects/") {
 		return ProviderClaude
 	}
-	if strings.Contains(normalized, "/.codex/") || strings.Contains(normalized, "/codex/sessions/") {
+	if strings.Contains(normalized, "/.codex/") || strings.Contains(normalized, "/codex/sessions/") || strings.Contains(normalized, "/codex/"+codexArchive+"/") {
 		return ProviderCodex
 	}
 	return ProviderUnknown
@@ -394,48 +397,48 @@ func IsCodexSessionID(value string) bool {
 	return codexSessionIDPattern.MatchString(value)
 }
 
-func ResolveCodexSessionID(sessionID string, roots []string) (string, error) {
+func ResolveCodexSessionID(sessionID string, roots []string) (Resolution, error) {
 	if !IsCodexSessionID(sessionID) {
-		return "", fmt.Errorf("invalid Codex session ID %q", sessionID)
+		return Resolution{}, fmt.Errorf("invalid Codex session ID %q", sessionID)
 	}
-	sessionID = strings.ToLower(sessionID)
-	find := func(refresh bool) ([]string, error) {
-		sessions, err := DiscoverCached(0, ProviderUnknown, roots, refresh)
-		if err != nil {
-			return nil, err
-		}
-		var matches []string
-		for _, session := range sessions {
-			if session.Provider != ProviderCodex && session.Provider != ProviderUnknown {
-				continue
+	return resolveID(sessionID, roots, "Codex session", func(session Session) bool {
+		return session.Provider == ProviderCodex || session.Provider == ProviderUnknown
+	})
+}
+
+// codexArchive is where Codex moves sessions that the user archives. It keeps
+// their file names and puts them all in one folder.
+const codexArchive = "archived_sessions"
+
+// codexSubdir takes both folders from one Codex home, so that one home's
+// sessions never appear next to another's archive.
+func codexSubdir(name string) string {
+	if home := strings.TrimSpace(os.Getenv("CODEX_HOME")); home != "" {
+		home = expandHome(home)
+		for _, dir := range []string{"sessions", codexArchive} {
+			if info, err := os.Stat(filepath.Join(home, dir)); err == nil && info.IsDir() {
+				return filepath.Join(home, name)
 			}
-			base := strings.ToLower(transcriptName(session.Path))
-			if base == sessionID || strings.HasSuffix(base, "-"+sessionID) {
-				matches = append(matches, session.Path)
-			}
-		}
-		sort.Strings(matches)
-		return matches, nil
-	}
-	matches, err := find(false)
-	if err != nil {
-		return "", err
-	}
-	if len(matches) == 0 {
-		// A just-created session may not yet be present in the short-lived catalog.
-		matches, err = find(true)
-		if err != nil {
-			return "", err
 		}
 	}
-	switch len(matches) {
-	case 0:
-		return "", fmt.Errorf("Codex session %s was not found in the configured roots", sessionID)
-	case 1:
-		return matches[0], nil
-	default:
-		return "", fmt.Errorf("Codex session %s is ambiguous; found %d matching transcripts: %s", sessionID, len(matches), strings.Join(matches, ", "))
+	return "~/.codex/" + name
+}
+
+// dropArchivedCopies lists a session that is in both Codex folders once, as
+// the one in sessions, which is the one Codex resumes.
+func dropArchivedCopies(sessions []Session) []Session {
+	archived := func(session Session) bool {
+		return filepath.Base(filepath.Dir(session.Path)) == codexArchive && len(nameIDs(session.Path)) > 0
 	}
+	active := map[string]bool{}
+	for _, session := range sessions {
+		if !archived(session) {
+			active[transcriptName(session.Path)] = true
+		}
+	}
+	return slices.DeleteFunc(sessions, func(session Session) bool {
+		return archived(session) && active[transcriptName(session.Path)]
+	})
 }
 
 func configSubdir(envName, subdir, fallback string) string {

@@ -11,7 +11,7 @@ import (
 	"github.com/amxv/agentscript/internal/transcript"
 )
 
-func runHandoff(args []string, stdout io.Writer) error {
+func runHandoff(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
 		printHandoffHelp(stdout)
 		return nil
@@ -38,11 +38,12 @@ func runHandoff(args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	path, err := transcript.ResolveSessionReference(fs.Arg(0), splitCSV(roots))
+	resolved, err := transcript.ResolveSessionReference(fs.Arg(0), splitCSV(roots))
 	if err != nil {
 		return err
 	}
-	report, err := transcript.BuildHandoff(path, transcript.HandoffOptions{
+	noteOtherFiles(stderr, fs.Arg(0), resolved)
+	report, err := transcript.BuildHandoff(resolved.Path, transcript.HandoffOptions{
 		LastBlocks: last, UserTurns: userTurns, MaxLines: maxLines, MaxFiles: maxFiles, MaxCommands: maxCommands, IncludeRecent: true,
 	})
 	if err != nil {

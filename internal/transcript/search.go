@@ -3,7 +3,6 @@ package transcript
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -20,6 +19,8 @@ type SearchOptions struct {
 	Near          int
 	Regex         bool
 	CaseSensitive bool
+	// MaxHits is how many matches to keep for each session; 0 keeps all.
+	MaxHits       int
 	Kinds         []Kind
 	Tools         []string
 	RenderOptions RenderOptions
@@ -39,35 +40,10 @@ type SearchGroup struct {
 	Count   int     `json:"count"`
 }
 
-func Search(query string, sessions []Session, opts RenderOptions) ([]Match, error) {
-	return SearchAdvanced(sessions, SearchOptions{Queries: []string{query}, Mode: SearchAll, RenderOptions: opts})
-}
-
-func SearchAdvanced(sessions []Session, opts SearchOptions) ([]Match, error) {
-	if len(opts.Queries) == 0 {
-		return nil, fmt.Errorf("query cannot be empty")
-	}
-	if opts.Mode == "" {
-		opts.Mode = SearchAll
-	}
-	compiled, err := compileQueries(opts)
-	if err != nil {
-		return nil, err
-	}
-	var matches []Match
-	for _, s := range sessions {
-		tr, err := ParseFile(s.Path)
-		if err != nil {
-			continue
-		}
-		s.Provider = tr.Provider
-		matches = append(matches, searchTranscript(s, tr.Blocks, opts, compiled)...)
-	}
-	return dedupeMatches(matches), nil
-}
-
 func searchTranscript(session Session, rawBlocks []Block, opts SearchOptions, compiled []*regexp.Regexp) []Match {
-	blocks := FilterBlocks(rawBlocks, opts.RenderOptions)
+	// A line break stands where a hidden block was cut out, so that the text
+	// around it is not read as one phrase.
+	blocks := filterBlocks(rawBlocks, opts.RenderOptions, "\n")
 	filtered := make([]Block, 0, len(blocks))
 	for _, b := range blocks {
 		if len(opts.Kinds) > 0 && !kindInList(b.Kind, opts.Kinds) {
@@ -84,7 +60,7 @@ func searchTranscript(session Session, rawBlocks []Block, opts SearchOptions, co
 	var out []Match
 	for _, b := range filtered {
 		if blockMatches(b, opts, compiled) {
-			out = append(out, Match{Session: session, Block: b, Snippet: snippetForQueries(blockBodyText(b), opts.Queries)})
+			out = append(out, Match{Session: session, Block: b})
 		}
 	}
 	return out
@@ -110,7 +86,7 @@ func compileQueries(opts SearchOptions) ([]*regexp.Regexp, error) {
 }
 
 func blockMatches(b Block, opts SearchOptions, compiled []*regexp.Regexp) bool {
-	hayRaw := strings.Join([]string{string(b.Kind), b.ToolName, b.Text, toolInputText(b)}, "\n")
+	hayRaw := searchText(b)
 	hay := hayRaw
 	if !opts.CaseSensitive && !opts.Regex {
 		hay = strings.ToLower(hay)
@@ -216,32 +192,6 @@ func dedupeMatches(matches []Match) []Match {
 		out = append(out, m)
 	}
 	return out
-}
-
-func GroupMatches(matches []Match) []SearchGroup {
-	byPath := map[string]*SearchGroup{}
-	var order []string
-	for _, match := range matches {
-		group := byPath[match.Session.Path]
-		if group == nil {
-			order = append(order, match.Session.Path)
-			group = &SearchGroup{Session: match.Session}
-			byPath[match.Session.Path] = group
-		}
-		group.Hits = append(group.Hits, match)
-		group.Count++
-	}
-	groups := make([]SearchGroup, 0, len(order))
-	for _, path := range order {
-		groups = append(groups, *byPath[path])
-	}
-	sort.SliceStable(groups, func(i, j int) bool {
-		if (groups[i].Session.Auxiliary == "") != (groups[j].Session.Auxiliary == "") {
-			return groups[i].Session.Auxiliary == ""
-		}
-		return groups[i].Session.ModTime.After(groups[j].Session.ModTime)
-	})
-	return groups
 }
 
 func snippetForQueries(text string, queries []string) string {

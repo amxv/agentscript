@@ -151,9 +151,9 @@ func TestAntigravityDiscovery(t *testing.T) {
 		if s.ID != testCodexSessionID || !strings.HasPrefix(s.FirstPrompt, "Inspect") || s.StartedAt.IsZero() {
 			t.Fatal(s)
 		}
-		path, err := ResolveSessionReference(testCodexSessionID, nil)
-		if err != nil || path != want {
-			t.Fatal(path, err)
+		got, err := ResolveSessionReference(testCodexSessionID, nil)
+		if err != nil || got.Path != want {
+			t.Fatal(got, err)
 		}
 	}
 	assertPath(short)

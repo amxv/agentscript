@@ -25,8 +25,8 @@ func TestResolveCodexSessionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveCodexSessionID: %v", err)
 	}
-	if got != want {
-		t.Fatalf("resolved path = %q, want %q", got, want)
+	if got.Path != want {
+		t.Fatalf("resolved path = %q, want %q", got.Path, want)
 	}
 }
 
@@ -73,7 +73,7 @@ func TestDefaultRootsUseEnvironmentConfigDirs(t *testing.T) {
 	t.Setenv("CODEX_HOME", codexHome)
 
 	roots := DefaultRoots()
-	if len(roots) != 3 || roots[0] != claudeProjects || roots[1] != codexSessions {
+	if len(roots) != 4 || roots[0] != claudeProjects || roots[1] != codexSessions || roots[2] != filepath.Join(codexHome, "archived_sessions") {
 		t.Fatalf("DefaultRoots() = %q, want [%q %q]", roots, claudeProjects, codexSessions)
 	}
 }
@@ -84,7 +84,7 @@ func TestDefaultRootsFallBackWhenEnvironmentDirsAreMissing(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(root, "missing-codex"))
 
 	roots := DefaultRoots()
-	if len(roots) != 3 || roots[0] != "~/.claude/projects" || roots[1] != "~/.codex/sessions" {
+	if len(roots) != 4 || roots[0] != "~/.claude/projects" || roots[1] != "~/.codex/sessions" || roots[2] != "~/.codex/archived_sessions" {
 		t.Fatalf("DefaultRoots() = %q, want standard fallbacks", roots)
 	}
 }

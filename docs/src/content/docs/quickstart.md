@@ -61,10 +61,11 @@ By default, agentscript discovers transcripts in:
 ```bash
 ~/.claude/projects
 ~/.codex/sessions
+~/.codex/archived_sessions
 ~/.gemini/antigravity-cli/brain
 ```
 
-Codex compresses sessions that have been idle for a week to `.jsonl.zst`. They are listed, searched, and opened like any other session, and the original `.jsonl` path still opens them.
+Codex compresses sessions that have been idle for a week to `.jsonl.zst`. They are listed, searched, and opened like any other session, and the original `.jsonl` path still opens them. Archived Codex sessions are included too.
 
 Antigravity keeps one directory per conversation UUID. On macOS and Linux the log is `$HOME/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`. On Windows it is `%USERPROFILE%\.gemini\antigravity-cli\brain\<uuid>\.system_generated\logs\transcript.jsonl`. Discovery prefers the populated `transcript_full.jsonl` in that directory, which includes reasoning and longer results, and skips duplicate chunks. For a custom ACP profile or Gemini directory, pass the corresponding `brain` directory with `--roots`. [Google's transcript path reference](https://antigravity.google/docs/hooks/) and [platform-specific CLI directories](https://antigravity.google/docs/remote-control/).
 
@@ -74,7 +75,7 @@ agentscript list --provider antigravity --roots ~/.gemini/custom-profile/brain
 ```
 
 
-If `CLAUDE_CONFIG_DIR` or `CODEX_HOME` are set, agentscript uses their `projects` and `sessions` subdirectories while retaining the correct provider identity even when those paths are nonstandard.
+If `CLAUDE_CONFIG_DIR` or `CODEX_HOME` are set, agentscript uses their `projects`, `sessions`, and `archived_sessions` subdirectories while retaining the correct provider identity even when those paths are nonstandard.
 
 Use a custom discovery root when needed:
 
@@ -99,7 +100,7 @@ agentscript search push rejected --near 20
 agentscript search permission denied --any --provider codex
 ```
 
-Results are grouped by session. The normalized search cache is incremental; inspect or prebuild it with:
+Results are grouped by session. A search index of at most 500 MB keeps recently active sessions ready; everything else is read from the transcripts, with the same results. Inspect or prebuild the index with:
 
 ```bash
 agentscript index status

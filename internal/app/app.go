@@ -33,12 +33,12 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) error {
 	// A copied transcript path is the most common agent-to-agent transfer input.
 	// Make it useful without requiring the receiving agent to learn subcommands.
 	if transcript.LooksLikeTranscriptReference(args[0]) {
-		return runHandoff(args, stdout)
+		return runHandoff(args, stdout, stderr)
 	}
 
 	switch args[0] {
 	case "handoff", "continue":
-		return runHandoff(args[1:], stdout)
+		return runHandoff(args[1:], stdout, stderr)
 	case "open":
 		return runOpen(args[1:], stdin, stdout, stderr, printOpenHelp, nil)
 	case "codex":
@@ -214,7 +214,7 @@ func addCommonFlags(fs *flag.FlagSet, c *commonFlags) {
 	fs.StringVar(&c.markdownStyle, "md-style", "", "markdown style: compact, llm-context, audit")
 }
 
-func runOpen(args []string, stdin *os.File, stdout, stderr io.Writer, help func(io.Writer), resolveID func(string, []string) (string, error)) error {
+func runOpen(args []string, stdin *os.File, stdout, stderr io.Writer, help func(io.Writer), resolveID func(string, []string) (transcript.Resolution, error)) error {
 	if len(args) == 1 && isHelpArg(args[0]) {
 		help(stdout)
 		return nil
@@ -278,7 +278,8 @@ func runOpen(args []string, stdin *os.File, stdout, stderr io.Writer, help func(
 		if err != nil {
 			return err
 		}
-		path = resolved
+		noteOtherFiles(stderr, path, resolved)
+		path = resolved.Path
 	}
 	if path == "" {
 		sessions, err := transcript.DiscoverCached(0, parseProvider(provider), splitCSV(roots), refresh)
@@ -459,23 +460,15 @@ func runSearch(args []string, stdout io.Writer) error {
 	if tool == "" && len(renderOpts.OnlyTools) > 0 {
 		searchTools = renderOpts.OnlyTools
 	}
-	matches, stats, err := transcript.SearchHistory(sessions, transcript.SearchOptions{
+	groups, stats, err := transcript.SearchHistory(sessions, transcript.SearchOptions{
 		Queries: queries, Mode: mode, Near: near, Regex: regex, CaseSensitive: caseSensitive,
-		Kinds: searchKinds, Tools: searchTools, RenderOptions: renderOpts,
+		Kinds: searchKinds, Tools: searchTools, RenderOptions: renderOpts, MaxHits: hits,
 	})
 	if err != nil {
 		return err
 	}
-	groups := transcript.GroupMatches(matches)
 	if limit > 0 && len(groups) > limit {
 		groups = groups[:limit]
-	}
-	if hits > 0 {
-		for i := range groups {
-			if len(groups[i].Hits) > hits {
-				groups[i].Hits = groups[i].Hits[:hits]
-			}
-		}
 	}
 	searchFormat := strings.ToLower(strings.TrimSpace(c.format))
 	if searchFormat != "" && searchFormat != "text" && searchFormat != "plain" && searchFormat != "json" {
@@ -529,6 +522,17 @@ func runSearch(args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprintln(writer)
 	}
 	return nil
+}
+
+// noteOtherFiles says which file an ID opened when several hold that ID.
+func noteOtherFiles(stderr io.Writer, id string, resolved transcript.Resolution) {
+	if len(resolved.Others) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "note: %d files match %s; opening %s\n", len(resolved.Others)+1, id, resolved.Path)
+	for _, other := range resolved.Others {
+		_, _ = fmt.Fprintf(stderr, "  also: %s\n", other)
+	}
 }
 
 func renderPath(path string, stdout io.Writer, c commonFlags, selection blockSelection, page pageFlags, fs *flag.FlagSet) error {
@@ -791,7 +795,7 @@ func printRootHelp(w io.Writer) {
 		"  antigravity <session-id>  open an Antigravity conversation by UUID (alias: agy)",
 		"  slice <path> <range>  render a stable block-index range or select a tail",
 		"  search <query>    search transcript history across providers",
-		"  index             inspect/rebuild the normalized search cache",
+		"  index             inspect/rebuild the search index (at most 500 MB)",
 		"  list              list latest discovered transcripts",
 		"  commands          show shell commands and optional outputs",
 		"  files             show files referenced in a transcript",
@@ -870,10 +874,12 @@ func printCodexHelp(w io.Writer) {
 		"  agentscript codex <session-id> [flags]",
 		"",
 		"Session lookup:",
-		"  Uses $CODEX_HOME/sessions when it exists.",
-		"  Falls back to ~/.codex/sessions.",
+		"  Uses $CODEX_HOME/sessions and $CODEX_HOME/archived_sessions when either exists.",
+		"  Falls back to the same folders in ~/.codex.",
 		"  Override lookup with --roots <path>.",
 		"  Finds sessions that Codex has compressed (.jsonl.zst) too.",
+		"  For a file named <thread-id>_<rollout-id>, either ID works. A thread ID opens",
+		"  the thread's latest file and names the earlier ones on stderr.",
 		"",
 		"Examples:",
 		"  agentscript codex 019f91bc-123f-7692-8a78-21e54d6677e6",
@@ -934,7 +940,8 @@ func printSearchHelp(w io.Writer) {
 		"",
 		"By default all query arguments must match the same block and all discovered history is searched.",
 		"Use --any for OR matching, --near N for multi-block proximity, and --latest N to limit history.",
-		"The first search over a long history is slower: it reads compressed Codex sessions and indexes matches.",
+		"Results do not depend on the search index. Sessions outside it are read from their transcripts,",
+		"so a search over all of a long history takes longer; see `agentscript index`.",
 		"",
 		"Important flags:",
 		"  --project name         filter by normalized project/cwd",
@@ -961,6 +968,7 @@ func printListHelp(w io.Writer) {
 		"  agentscript list [--latest 50] [--provider claude|codex|antigravity] [--project name] [--since 30d]",
 		"",
 		"Compressed Codex sessions (.jsonl.zst) are listed once, as the plain file when both exist.",
+		"Codex sessions you archived are included.",
 	)
 }
 

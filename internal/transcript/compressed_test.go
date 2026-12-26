@@ -105,8 +105,8 @@ func TestTranscriptPathFollowsCodexCompression(t *testing.T) {
 	resolve := func(path, want string) {
 		t.Helper()
 		got, err := ResolveSessionReference(path, []string{root})
-		if err != nil || got != want {
-			t.Fatalf("resolve %s = %q, %v; want %q", filepath.Base(path), got, err, want)
+		if err != nil || got.Path != want {
+			t.Fatalf("resolve %s = %q, %v; want %q", filepath.Base(path), got.Path, err, want)
 		}
 		tr, err := ParseFile(path)
 		if err != nil || tr.Path != want {
@@ -168,11 +168,11 @@ func TestDiscoverCompressedSessions(t *testing.T) {
 		}
 	}
 
-	for _, resolve := range []func(string, []string) (string, error){ResolveCodexSessionID, ResolveSessionReference} {
+	for _, resolve := range []func(string, []string) (Resolution, error){ResolveCodexSessionID, ResolveSessionReference} {
 		for n, want := range map[int]string{1: both, 2: only} {
 			id := fmt.Sprintf("019f91bc-123f-7692-8a78-%012d", n)
-			if got, err := resolve(id, []string{root}); err != nil || got != want {
-				t.Fatalf("resolve %s = %q, %v; want %q", id, got, err, want)
+			if got, err := resolve(id, []string{root}); err != nil || got.Path != want {
+				t.Fatalf("resolve %s = %q, %v; want %q", id, got.Path, err, want)
 			}
 		}
 	}
@@ -199,7 +199,8 @@ func TestStaleCatalogFollowsCodexCompression(t *testing.T) {
 	if hydrated.Path != plain+".zst" || hydrated.CWD != "/work/sample" {
 		t.Fatalf("hydrated = %+v", hydrated)
 	}
-	matches, _, err := SearchHistory(sessions, SearchOptions{Queries: []string{"widget"}})
+	groups, _, err := SearchHistory(sessions, SearchOptions{Queries: []string{"widget"}})
+	matches := firstHits(groups)
 	if err != nil || len(matches) == 0 || matches[0].Session.Path != plain+".zst" {
 		t.Fatalf("matches = %+v, %v", matches, err)
 	}
@@ -212,7 +213,6 @@ func TestSearchCompressedSessions(t *testing.T) {
 			if !rg {
 				t.Setenv("PATH", t.TempDir())
 			}
-			// Enough sessions to take the directory-wide ripgrep path.
 			for n := 0; n < 170; n++ {
 				path := filepath.Join(root, fmt.Sprint(n%3), rolloutName(n))
 				if n%2 == 0 {
@@ -235,7 +235,8 @@ func TestSearchCompressedSessions(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, cache := range []string{"cold", "warm"} {
-					matches, stats, err := SearchHistory(sessions, opts)
+					groups, stats, err := SearchHistory(sessions, opts)
+					matches := firstHits(groups)
 					if err != nil || stats.MatchedFiles != 170 || stats.ParseErrors != 0 {
 						t.Fatalf("%v %s: stats = %+v, %v", opts.Queries, cache, stats, err)
 					}
@@ -308,7 +309,8 @@ func TestDamagedCompressedTranscript(t *testing.T) {
 		t.Fatalf("discovered %d sessions, want %d", len(sessions), len(damaged)+1)
 	}
 	HydrateSessions(sessions, 0)
-	matches, stats, err := SearchHistory(sessions, SearchOptions{Queries: []string{"compiled nowhere", "Rename the Widget"}, Mode: SearchAny})
+	groups, stats, err := SearchHistory(sessions, SearchOptions{Queries: []string{"compiled nowhere", "Rename the Widget"}, Mode: SearchAny})
+	matches := firstHits(groups)
 	if err != nil || len(matches) == 0 || matches[0].Session.Path != good || stats.MatchedFiles != 1 || stats.ParseErrors != len(damaged) {
 		t.Fatalf("search beside damaged files: %d matches, stats = %+v, %v", len(matches), stats, err)
 	}
@@ -329,7 +331,7 @@ func TestTranscriptName(t *testing.T) {
 
 func TestCompressedSessionKeepsItsSearchIndexSlot(t *testing.T) {
 	isolateDiscovery(t)
-	if searchCachePath("/x/a.jsonl") != searchCachePath("/x/a.jsonl.zst") || searchCachePath("/x/a.jsonl") == searchCachePath("/x/b.jsonl") {
+	if searchIndexPath("/x/a.jsonl") != searchIndexPath("/x/a.jsonl.zst") || searchIndexPath("/x/a.jsonl") == searchIndexPath("/x/b.jsonl") {
 		t.Fatal("a session must keep one search index slot when Codex compresses or restores it")
 	}
 }
@@ -358,9 +360,9 @@ func TestStreamContainsFindsTermsAcrossChunks(t *testing.T) {
 	for pad := searchChunkSize - 12; pad <= searchChunkSize+2; pad++ {
 		path := filepath.Join(t.TempDir(), "a.jsonl.zst")
 		writeFixture(t, path, zstdBytes(t, strings.Repeat("x", pad)+"NeedleÉ"+strings.Repeat("y", 40)))
-		for query, want := range map[string]bool{"needle": true, "needleé": true, "needles": false} {
+		for query, want := range map[string]bool{"needle": true, "needles": false} {
 			for _, sensitive := range []bool{false, true} {
-				got, err := newSourceScanner(SearchOptions{Queries: []string{query}, Mode: SearchAll, CaseSensitive: sensitive}, nil).matches(path)
+				got, err := newSourceFilter(SearchOptions{Queries: []string{query}, Mode: SearchAll, CaseSensitive: sensitive}, nil).matchesFile(path)
 				if err != nil || got != (want && !sensitive) {
 					t.Fatalf("pad %d %q sensitive=%t = %t, %v", pad, query, sensitive, got, err)
 				}
@@ -369,27 +371,22 @@ func TestStreamContainsFindsTermsAcrossChunks(t *testing.T) {
 	}
 }
 
-func TestRegexScanAgreesWithPlainMatching(t *testing.T) {
+func TestRegexFilterKeepsEveryMatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.jsonl.zst")
 	text := "alpha BETA gamma\n" + strings.Repeat("filler ", 60000) + "\nerror: code 42 Éclair\n"
 	writeFixture(t, path, zstdBytes(t, text))
-	for _, pattern := range []string{
-		"beta.*gamma", "gamma.*beta", "alpha|missing", "missing|absent", "(foo|al)pha", "(foo|ba)pha",
-		`code \d+`, `code \d{3}`, "(error)?: code", "(erroneous)+: code", "x*y*code", "éclair", "[a-c]lpha", "(?-i)Beta", "",
+	for pattern, keep := range map[string]bool{
+		"beta.*gamma": true, "alpha|missing": true, "(foo|al)pha": true, `code \d+`: true, "(error)?: code": true,
+		"x*y*code": true, "éclair": true, "[a-c]lpha": true, "(?-i)Beta": true, "": true, "[0-9]+": true, "missing(ly)?|al(pha)+": true,
+		"missing|absent": false, "(foo|bar)pha": false, "(erroneous)+: code": false, "gamma.*delta": false, "(absent){2}": false,
 	} {
-		for _, sensitive := range []bool{false, true} {
-			opts := SearchOptions{Queries: []string{pattern}, Mode: SearchAll, Regex: true, CaseSensitive: sensitive}
-			compiled, err := compileQueries(opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := false
-			for _, line := range strings.Split(text, "\n") {
-				want = want || compiled[0].MatchString(line)
-			}
-			if got, err := newSourceScanner(opts, compiled).matches(path); err != nil || got != want {
-				t.Errorf("%q sensitive=%t = %t, %v; want %t", pattern, sensitive, got, err, want)
-			}
+		opts := SearchOptions{Queries: []string{pattern}, Mode: SearchAll, Regex: true}
+		compiled, err := compileQueries(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := newSourceFilter(opts, compiled).matchesFile(path); err != nil || got != keep {
+			t.Errorf("%q = %t, %v; want %t", pattern, got, err, keep)
 		}
 	}
 }

@@ -52,6 +52,8 @@ On Windows, use drive paths, UNC paths, and extended paths such as `\\?\C:\logs\
 
 Any command that takes a transcript path also reads a compressed Codex session (`.jsonl.zst`). If the path you give does not exist but the session is stored in the other form, plain or compressed, that file is opened instead. If both exist, the one you name is opened; discovery and session ID lookup use the plain one, because Codex reads and appends to it. A compressed file that is cut short or corrupt gives an error naming the file, and search counts it in `parse_errors` in its JSON `stats`.
 
+`open`, `handoff`, `continue`, `codex`, and `agy` accept a session ID. Codex names a file that continues a thread `rollout-<time>-<thread-id>_<rollout-id>.jsonl`, and either ID finds it. A thread ID opens the latest file of the thread, and a note on stderr lists the earlier ones. If an ID belongs to one session and only names a file of another, the session it belongs to is opened. If several sessions share it equally, the command fails and lists them. Lookup covers `sessions` and `archived_sessions`.
+
 Use `agentscript antigravity <uuid>` (alias `agy`) to open an Antigravity CLI conversation by ID. Add `--roots <brain-directory>` for a custom profile. The provider flag is `--provider antigravity`.
 
 Discovery filters:
@@ -169,7 +171,9 @@ Search flags:
 
 ## Index
 
-The normalized search cache is incremental. Indexed sessions use a metadata marker, normalized text sidecar, and compressed structured block cache. Candidate lookup runs against the normalized text first; only matching structured entries are decoded. Uncached transcripts are candidate-filtered before parsing, which for compressed Codex sessions means decoding each one until it matches. Limit a first search over a long history with `--since`, `--project`, or `--latest`.
+The index is a cache for `search`. It holds one compressed file of normalized text for each session that a search or `index rebuild` parsed. A session that is not in it, or has changed since, is scanned from its transcript, and parsed if it could match. The results are the same either way.
+
+The index never takes more than 500 MB on disk, also while several commands run. It keeps the sessions with the most recent activity: those are what `--since`, `--project`, and `--latest` searches read, and a search for a very common word then fills the index once instead of rewriting it. Sessions whose transcript is gone are dropped first. One session may use at most a tenth of the index. `index rebuild` parses the newest sessions until the index is full. `search`, `index status`, `index rebuild`, and `index clear` also remove the index of earlier versions, which had no limit.
 
 ```bash
 agentscript index status
@@ -179,9 +183,11 @@ agentscript index rebuild --project agentscript --since 30d
 agentscript index clear
 ```
 
+`index status` prints the size of the whole index and the limit; JSON has them as `cache_bytes` and `limit_bytes`. The session counts cover the sessions you selected.
+
 Set `AGENTSCRIPT_CACHE_DIR` to override the platform cache directory.
 
-The cache contains normalized transcript text and is local to your machine; it is not separately encrypted. `agentscript index clear` removes both current and legacy search-index data.
+The cache contains normalized transcript text and is local to your machine; it is not separately encrypted. `agentscript index clear` removes the current index and those of earlier versions.
 
 ## Commands
 

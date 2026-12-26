@@ -6,12 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
-const catalogCacheVersion = 4
+const catalogCacheVersion = 5
 
 var catalogTTL = 30 * time.Second
 
@@ -40,9 +38,10 @@ func DiscoverCached(limit int, provider Provider, roots []string, refresh bool) 
 }
 
 func HydrateSessionCached(session Session) Session {
-	session.Path = storedTranscript(session.Path)
-	if meta, ok := loadSearchCacheMeta(session); ok {
-		merged := mergeSession(session, meta.Session)
+	fresh := refreshSessionStat(session)
+	session.Path = fresh.Path
+	if known, ok := indexedSession(fresh); ok {
+		merged := mergeSession(session, known)
 		if merged.FirstPrompt == "" {
 			return HydrateSession(merged)
 		}
@@ -56,16 +55,7 @@ func HydrateSessions(sessions []Session, limit int) []Session {
 		limit = len(sessions)
 	}
 	out := append([]Session(nil), sessions...)
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(8, limit) {
-		wg.Go(func() {
-			for i := int(next.Add(1)) - 1; i < limit; i = int(next.Add(1)) - 1 {
-				out[i] = HydrateSessionCached(out[i])
-			}
-		})
-	}
-	wg.Wait()
+	inParallel(limit, 8, func(i int) { out[i] = HydrateSessionCached(out[i]) })
 	return out
 }
 
@@ -102,7 +92,17 @@ func writeCatalog(path string, sources []SessionSource, sessions []Session) erro
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(path, data)
+	if err := atomicWriteFile(path, data); err != nil {
+		return err
+	}
+	// An expired catalog of other roots is never read again.
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > 24*time.Hour && filepath.Ext(entry.Name()) == ".json" {
+			_ = os.Remove(filepath.Join(filepath.Dir(path), entry.Name()))
+		}
+	}
+	return nil
 }
 
 func sameSources(a, b []SessionSource) bool {

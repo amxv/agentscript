@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -122,6 +123,9 @@ func readAgyExport(path string) map[string]any {
 	return obj
 }
 
-func ResolveAntigravitySessionID(id string, roots []string) (string, error) {
-	return resolveUUID(id, roots, ProviderAntigravity)
+func ResolveAntigravitySessionID(id string, roots []string) (Resolution, error) {
+	if !IsSessionID(id) {
+		return Resolution{}, fmt.Errorf("invalid session ID %q", id)
+	}
+	return resolveID(id, roots, "session", func(session Session) bool { return session.Provider == ProviderAntigravity })
 }

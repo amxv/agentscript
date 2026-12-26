@@ -176,3 +176,65 @@ func TestPrintedCommandsOpenCompressedSessions(t *testing.T) {
 		t.Fatalf("ran %d printed commands, want at least 4", seen)
 	}
 }
+
+func TestIDsOfContinuedAndArchivedSessions(t *testing.T) {
+	t.Setenv("AGENTSCRIPT_CACHE_DIR", t.TempDir())
+	t.Setenv("AGENTSCRIPT_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	const thread, rollout = "01a0ef7d-3c15-77d0-945d-0ffc588a6f74", "01a0ef7d-3d68-70a0-9a61-c7be5cacfa72"
+	stub := filepath.Join(home, "sessions", "2026", "rollout-2026-09-30T04-55-57-"+thread+".jsonl")
+	continued := filepath.Join(home, "archived_sessions", "rollout-2026-09-30T04-55-57-"+thread+"_"+rollout+".jsonl")
+	for path, data := range map[string]string{stub: strings.SplitAfter(compressedSession, "\n")[0], continued: compressedSession} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{thread, rollout} {
+		for _, args := range [][]string{{id}, {"handoff", id}, {"continue", id}, {"open", id}, {"codex", id}} {
+			var stdout, stderr bytes.Buffer
+			if err := Run(args, nil, &stdout, &stderr); err != nil {
+				t.Fatalf("%q: %v", args, err)
+			}
+			if !strings.Contains(stdout.String(), "Rename the Widget helper") {
+				t.Errorf("%q did not open the session", args)
+			}
+			if named := strings.Contains(stderr.String(), stub); named != (id == thread) {
+				t.Errorf("%q wrote %q to stderr", args, stderr.String())
+			}
+		}
+	}
+	for _, args := range [][]string{{"list"}, {"search", "widget"}, {"open", "--no-tui"}} {
+		if text := runOutput(t, args...); strings.Count(text, continued) == 0 {
+			t.Errorf("%q leaves out the archived session:\n%s", args, text)
+		}
+	}
+}
+
+func TestIndexShowsSizeAndLimit(t *testing.T) {
+	plain, _ := compressedPair(t)
+	root := filepath.Dir(filepath.Dir(plain))
+	if text := runOutput(t, "index", "rebuild", "--roots", root); !strings.Contains(text, "index ready: 1/1 sessions, 4.1 kB of 500.0 MB limit") {
+		t.Errorf("rebuild printed\n%s", text)
+	}
+	broken := filepath.Join(filepath.Dir(plain), "broken.jsonl.zst")
+	if err := os.WriteFile(broken, []byte("not zstd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := Run([]string{"index", "rebuild", "--roots", root}, nil, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), broken) || !strings.Contains(stdout.String(), "index ready: 1/2 sessions") {
+		t.Errorf("rebuild beside a broken session: %v\n%s", err, stdout.String())
+	}
+	if text := runOutput(t, "index", "status", "--roots", root); !strings.Contains(text, "indexed:  1\n") || !strings.Contains(text, "size:     4.1 kB of 500.0 MB limit\n") {
+		t.Errorf("status printed\n%s", text)
+	}
+	if text := runOutput(t, "index", "status", "--roots", root, "--format", "json"); !strings.Contains(text, `"cache_bytes": 4096`) || !strings.Contains(text, `"limit_bytes": 500000000`) {
+		t.Errorf("status printed\n%s", text)
+	}
+}

@@ -26,8 +26,8 @@ func TestResolveSessionReferenceAcceptsFileURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != path {
-		t.Fatalf("resolved = %q, want %q", got, path)
+	if got.Path != path {
+		t.Fatalf("resolved = %q, want %q", got.Path, path)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestResolveSessionReferenceFindsClaudeSessionID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != path {
-		t.Fatalf("resolved = %q, want %q", got, path)
+	if got.Path != path {
+		t.Fatalf("resolved = %q, want %q", got.Path, path)
 	}
 }

@@ -55,6 +55,11 @@ func renderPage(w io.Writer, tr Transcript, blocks []Block, opts RenderOptions, 
 }
 
 func FilterBlocks(blocks []Block, opts RenderOptions) []Block {
+	return filterBlocks(blocks, opts, "")
+}
+
+// filterBlocks puts gap in place of the internal context it hides.
+func filterBlocks(blocks []Block, opts RenderOptions, gap string) []Block {
 	out := make([]Block, 0, len(blocks))
 	for _, b := range blocks {
 		if opts.MessagesOnly && b.Kind != KindUser && b.Kind != KindAssistant {
@@ -88,10 +93,10 @@ func FilterBlocks(blocks []Block, opts RenderOptions) []Block {
 			continue
 		}
 		if !opts.ShowInternal && b.Text != "" {
-			b.Text = stripInternalContextBlocks(b.Text)
+			b.Text = cutPatterns(b.Text, internalContextPatterns, gap)
 		}
 		if !opts.ShowInternal && !opts.ShowInternalGoal && b.Text != "" {
-			b.Text = stripInternalGoalBlocks(b.Text)
+			b.Text = cutPatterns(b.Text, internalGoalPatterns, gap)
 		}
 		out = append(out, b)
 	}
@@ -104,15 +109,16 @@ func isInjectedAgentsInstructions(text string) bool {
 }
 
 func stripInternalContextBlocks(text string) string {
-	for _, pattern := range internalContextPatterns {
-		text = pattern.ReplaceAllString(text, "")
-	}
-	return strings.TrimSpace(text)
+	return cutPatterns(text, internalContextPatterns, "")
 }
 
 func stripInternalGoalBlocks(text string) string {
-	for _, pattern := range internalGoalPatterns {
-		text = pattern.ReplaceAllString(text, "")
+	return cutPatterns(text, internalGoalPatterns, "")
+}
+
+func cutPatterns(text string, patterns []*regexp.Regexp, gap string) string {
+	for _, pattern := range patterns {
+		text = pattern.ReplaceAllString(text, gap)
 	}
 	return strings.TrimSpace(text)
 }

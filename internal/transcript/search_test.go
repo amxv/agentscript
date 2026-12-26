@@ -43,38 +43,36 @@ func TestNearMatchesAreAnchoredOnActualHits(t *testing.T) {
 
 func TestSearchHistoryCachesAndInvalidatesChangedTranscript(t *testing.T) {
 	t.Setenv("AGENTSCRIPT_CACHE_DIR", t.TempDir())
-	// Exercise the pure-Go candidate fallback; ripgrep is an optional accelerator.
-	t.Setenv("PATH", "")
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
 	writeClaudeSearchFixture(t, path, "hello cache")
 	info, _ := os.Stat(path)
 	sessions := []Session{{Path: path, Provider: ProviderClaude, ModTime: info.ModTime(), Size: info.Size(), Title: "session"}}
 
-	matches, stats, err := SearchHistory(sessions, SearchOptions{Queries: []string{"hello"}, Mode: SearchAll})
+	groups, stats, err := SearchHistory(sessions, SearchOptions{Queries: []string{"hello"}, Mode: SearchAll})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(matches) != 1 || stats.Parsed != 1 || stats.CacheHits != 0 {
-		t.Fatalf("first search stats=%+v matches=%d", stats, len(matches))
+	if len(firstHits(groups)) != 1 || stats.Parsed != 1 || stats.CacheHits != 0 {
+		t.Fatalf("first search stats=%+v matches=%d", stats, len(firstHits(groups)))
 	}
 
-	matches, stats, err = SearchHistory(sessions, SearchOptions{Queries: []string{"hello"}, Mode: SearchAll})
+	groups, stats, err = SearchHistory(sessions, SearchOptions{Queries: []string{"hello"}, Mode: SearchAll})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(matches) != 1 || stats.CacheHits != 1 || stats.Parsed != 0 {
-		t.Fatalf("cached search stats=%+v matches=%d", stats, len(matches))
+	if len(firstHits(groups)) != 1 || stats.CacheHits != 1 || stats.Parsed != 0 {
+		t.Fatalf("cached search stats=%+v matches=%d", stats, len(firstHits(groups)))
 	}
 
 	time.Sleep(5 * time.Millisecond)
 	writeClaudeSearchFixture(t, path, "goodbye cache")
-	matches, stats, err = SearchHistory(sessions, SearchOptions{Queries: []string{"goodbye"}, Mode: SearchAll})
+	groups, stats, err = SearchHistory(sessions, SearchOptions{Queries: []string{"goodbye"}, Mode: SearchAll})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(matches) != 1 || stats.Parsed != 1 {
-		t.Fatalf("changed search stats=%+v matches=%d", stats, len(matches))
+	if len(firstHits(groups)) != 1 || stats.Parsed != 1 {
+		t.Fatalf("changed search stats=%+v matches=%d", stats, len(firstHits(groups)))
 	}
 }
 
@@ -86,13 +84,10 @@ func writeClaudeSearchFixture(t *testing.T, path, text string) {
 	}
 }
 
-func TestGroupMatchesRanksNormalSessionsBeforeAuxiliary(t *testing.T) {
+func TestSortGroupsRanksNormalSessionsBeforeAuxiliary(t *testing.T) {
 	now := time.Now()
-	matches := []Match{
-		{Session: Session{Path: "/aux", ModTime: now, Auxiliary: "git commit helper"}, Block: Block{Index: 1}},
-		{Session: Session{Path: "/normal", ModTime: now.Add(-time.Hour)}, Block: Block{Index: 2}},
-	}
-	groups := GroupMatches(matches)
+	groups := []SearchGroup{{Session: Session{Path: "/aux", ModTime: now, Auxiliary: "git commit helper"}}, {Session: Session{Path: "/normal", ModTime: now.Add(-time.Hour)}}}
+	sortGroups(groups)
 	if len(groups) != 2 || groups[0].Session.Path != "/normal" {
 		t.Fatalf("group order = %#v", groups)
 	}

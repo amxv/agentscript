@@ -62,20 +62,20 @@ func runIndex(args []string, stdout io.Writer) error {
 			enc.SetIndent("", "  ")
 			return enc.Encode(status)
 		}
-		_, _ = fmt.Fprintf(stdout, "sessions: %d\nindexed:  %d\nstale:    %d\nmissing:  %d\nsize:     %s\ncache:    %s\n",
-			status.Sessions, status.Cached, status.Stale, status.Missing, humanBytes(status.CacheBytes), status.CacheDir)
+		_, _ = fmt.Fprintf(stdout, "sessions: %d\nindexed:  %d\nstale:    %d\nmissing:  %d\nsize:     %s of %s limit\ncache:    %s\n",
+			status.Sessions, status.Cached, status.Stale, status.Missing, humanBytes(status.CacheBytes), humanBytes(status.LimitBytes), status.CacheDir)
 		return nil
 	case "rebuild":
 		status, err := transcript.RebuildIndex(sessions, func(done, total int, _ transcript.Session) {
 			if done == total || done%100 == 0 {
-				_, _ = fmt.Fprintf(stdout, "indexed %d/%d\n", done, total)
+				_, _ = fmt.Fprintf(stdout, "processed %d/%d\n", done, total)
 			}
 		})
-		if err != nil {
-			return err
+		_, _ = fmt.Fprintf(stdout, "index ready: %d/%d sessions, %s of %s limit\n", status.Cached, status.Sessions, humanBytes(status.CacheBytes), humanBytes(status.LimitBytes))
+		if status.Cached < status.Sessions {
+			_, _ = fmt.Fprintln(stdout, "The index keeps the most recently active sessions. Search reads the others from their transcripts.")
 		}
-		_, _ = fmt.Fprintf(stdout, "index ready: %d/%d sessions, %s\n", status.Cached, status.Sessions, humanBytes(status.CacheBytes))
-		return nil
+		return err
 	default:
 		return fmt.Errorf("unknown index command %q", action)
 	}
@@ -134,8 +134,9 @@ func parseSince(value string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid --since %q; use a date, RFC3339 timestamp, duration, or values like 30d/2w", value)
 }
 
+// humanBytes uses decimal units, as the index limit is a round number in them.
 func humanBytes(n int64) string {
-	const unit = 1024
+	const unit = 1000
 	if n < unit {
 		return fmt.Sprintf("%d B", n)
 	}
@@ -144,7 +145,7 @@ func humanBytes(n int64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "kMGTPE"[exp])
 }
 
 func fallbackDash(value string) string {
@@ -156,12 +157,16 @@ func fallbackDash(value string) string {
 
 func printIndexHelp(w io.Writer) {
 	writeLines(w,
-		"agentscript index - inspect or build the normalized transcript search cache",
+		"agentscript index - inspect or build the transcript search index",
 		"",
 		"Usage:",
 		"  agentscript index status [flags]",
 		"  agentscript index rebuild [flags]",
 		"  agentscript index clear",
+		"",
+		"The index takes at most 500 MB on disk and keeps the most recently active sessions.",
+		"Search reads all others from their transcripts, with the same results.",
+		"`status` shows the size and the limit.",
 		"",
 		"Examples:",
 		"  agentscript index status",

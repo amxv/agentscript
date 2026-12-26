@@ -124,10 +124,14 @@ func (c *compressedFile) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func (r *zstdReader) release() {
+	_ = r.decoder.Reset(nil)
+	r.input.Reset(nil)
+	zstdReaders.Put(r)
+}
+
 func (c *compressedFile) Close() error {
-	_ = c.decoder.Reset(nil)
-	c.input.Reset(nil)
-	zstdReaders.Put(c.zstdReader)
+	c.release()
 	c.zstdReader = nil
 	return c.file.Close()
 }

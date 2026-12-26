@@ -1,6 +1,23 @@
 package transcript
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
+
+// inParallel calls work for 0 to n-1 on the given number of goroutines.
+func inParallel(n, workers int, work func(i int)) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(workers, n) {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+				work(i)
+			}
+		})
+	}
+	wg.Wait()
+}
 
 // batchBytes bounds the decoded transcripts held at once while searching or
 // indexing. Parsing takes several times a transcript's own size.
