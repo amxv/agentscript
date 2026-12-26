@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,23 +84,35 @@ func SearchHistory(sessions []Session, opts SearchOptions) ([]Match, SearchStats
 	}
 	stats.IndexedSessions = len(indexed)
 
-	indexedCandidates, err := indexedCandidateSessions(indexed, opts)
+	indexedCandidates, err := indexedCandidateSessions(indexed, opts, compiled)
 	if err != nil {
 		return nil, stats, err
 	}
-	for _, session := range indexedCandidates {
+	type outcome struct {
+		matches []Match
+		failed  bool
+	}
+	loaded := make([]outcome, len(indexedCandidates))
+	forEachSession(indexedCandidates, func(i int, session Session) {
 		entry, ok := loadSearchCache(session)
 		if !ok {
-			// A partial/corrupt cache should heal through the source path below.
-			uncached = append(uncached, session)
-			continue
+			loaded[i].failed = true
+			return
 		}
-		stats.CacheHits++
 		session = mergeSession(session, entry.Session)
 		if session.FirstPrompt == "" {
 			session = HydrateSessionFromTranscript(session, Transcript{Path: session.Path, Provider: session.Provider, Blocks: entry.Blocks})
 		}
-		matches = append(matches, searchTranscript(session, entry.Blocks, opts, compiled)...)
+		loaded[i].matches = summarizeMatches(searchTranscript(session, entry.Blocks, opts, compiled))
+	})
+	for i, result := range loaded {
+		if result.failed {
+			// A partial/corrupt cache should heal through the source path below.
+			uncached = append(uncached, indexedCandidates[i])
+			continue
+		}
+		stats.CacheHits++
+		matches = append(matches, result.matches...)
 	}
 
 	// A match can span multiple streamed deltas, or come from normalized
@@ -112,30 +125,46 @@ func SearchHistory(sessions []Session, opts SearchOptions) ([]Match, SearchStats
 			rawCandidates = append(rawCandidates, session)
 		}
 	}
-	candidates, err := candidateSessions(rawCandidates, opts)
-	candidates = append(candidates, normalizedCandidates...)
-	if err != nil {
-		return nil, stats, err
-	}
+	candidates := append(candidateSessions(rawCandidates, opts, compiled), normalizedCandidates...)
 	stats.Candidates = len(indexedCandidates) + len(candidates)
-	for _, session := range candidates {
+	parsed := make([]outcome, len(candidates))
+	forEachSession(candidates, func(i int, session Session) {
 		session = refreshSessionStat(session)
-		stats.CacheMisses++
 		tr, err := ParseFile(session.Path)
 		if err != nil {
+			parsed[i].failed = true
+			return
+		}
+		session.Provider = tr.Provider
+		session = HydrateSessionFromTranscript(session, tr)
+		_ = writeSearchCache(session, tr.Blocks)
+		parsed[i].matches = summarizeMatches(searchTranscript(session, tr.Blocks, opts, compiled))
+	})
+	stats.CacheMisses = len(candidates)
+	for _, result := range parsed {
+		if result.failed {
 			stats.ParseErrors++
 			continue
 		}
 		stats.Parsed++
-		session.Provider = tr.Provider
-		session = HydrateSessionFromTranscript(session, tr)
-		_ = writeSearchCache(session, tr.Blocks)
-		matches = append(matches, searchTranscript(session, tr.Blocks, opts, compiled)...)
+		matches = append(matches, result.matches...)
 	}
 	matches = dedupeMatches(matches)
 	stats.MatchedHits = len(matches)
 	stats.MatchedFiles = len(GroupMatches(matches))
 	return matches, stats, nil
+}
+
+// summarizeMatches keeps what search prints about each match. A common word can
+// match most blocks of thousands of sessions, too much text to hold at once.
+func summarizeMatches(matches []Match) []Match {
+	for i := range matches {
+		match := &matches[i]
+		match.Summary = FormatSummaryBlock(match.Block)
+		match.Snippet = strings.Clone(match.Snippet)
+		match.Block.Text, match.Block.ToolInput, match.Block.Raw = "", nil, nil
+	}
+	return matches
 }
 
 func mergeSession(base, cached Session) Session {
@@ -148,7 +177,10 @@ func mergeSession(base, cached Session) Session {
 	return finalizeSessionMetadata(cached)
 }
 
+// refreshSessionStat also follows a session that Codex compressed or restored
+// after the catalog was written.
 func refreshSessionStat(session Session) Session {
+	session.Path = storedTranscript(session.Path)
 	if info, err := os.Stat(session.Path); err == nil {
 		session.ModTime = info.ModTime()
 		session.Size = info.Size()
@@ -156,24 +188,30 @@ func refreshSessionStat(session Session) Session {
 	return session
 }
 
-func candidateSessions(sessions []Session, opts SearchOptions) ([]Session, error) {
-	if len(sessions) == 0 {
-		return nil, nil
-	}
-	paths, err := ripgrepCandidates(sessions, opts)
-	if err == nil {
-		out := make([]Session, 0, len(paths))
-		for _, session := range sessions {
-			if paths[session.Path] {
-				out = append(out, session)
-			}
+func candidateSessions(sessions []Session, opts SearchOptions, compiled []*regexp.Regexp) []Session {
+	var plain, scan []Session
+	for _, session := range sessions {
+		if isCompressed(session.Path) {
+			scan = append(scan, session)
+		} else {
+			plain = append(plain, session)
 		}
-		return out, nil
 	}
-	return goCandidates(sessions, opts)
+	paths, err := ripgrepCandidates(plain, opts)
+	if err != nil {
+		paths, scan = map[string]bool{}, sessions
+	}
+	maps.Copy(paths, goCandidates(scan, opts, compiled))
+	out := make([]Session, 0, len(paths))
+	for _, session := range sessions {
+		if paths[session.Path] {
+			out = append(out, session)
+		}
+	}
+	return out
 }
 
-func indexedCandidateSessions(sessions []Session, opts SearchOptions) ([]Session, error) {
+func indexedCandidateSessions(sessions []Session, opts SearchOptions, compiled []*regexp.Regexp) ([]Session, error) {
 	if len(sessions) == 0 {
 		return nil, nil
 	}
@@ -187,7 +225,7 @@ func indexedCandidateSessions(sessions []Session, opts SearchOptions) ([]Session
 		}
 		return out, nil
 	}
-	return goIndexedCandidates(sessions, opts), nil
+	return goIndexedCandidates(sessions, opts, compiled), nil
 }
 
 func ripgrepIndexedCandidates(sessions []Session, opts SearchOptions) (map[string]bool, error) {
@@ -247,10 +285,11 @@ func ripgrepIndexedCandidates(sessions []Session, opts SearchOptions) (map[strin
 	return result, nil
 }
 
-func goIndexedCandidates(sessions []Session, opts SearchOptions) []Session {
+func goIndexedCandidates(sessions []Session, opts SearchOptions, compiled []*regexp.Regexp) []Session {
+	scanner := newSourceScanner(opts, compiled)
 	out := make([]Session, 0, len(sessions))
 	for _, session := range sessions {
-		if rawFileMatches(searchCacheTextPath(session.Path), opts) {
+		if match, _ := scanner.matches(searchCacheTextPath(session.Path)); match {
 			out = append(out, session)
 		}
 	}
@@ -341,111 +380,53 @@ func searchTargets(sessions []Session) []string {
 	return dirs
 }
 
-func goCandidates(sessions []Session, opts SearchOptions) ([]Session, error) {
-	type result struct {
-		session Session
-		match   bool
-	}
-	jobs := make(chan Session)
-	results := make(chan result)
-	workers := 8
-	if len(sessions) < workers {
-		workers = len(sessions)
-	}
+// goCandidates scans sources without ripgrep, which cannot read zstd itself.
+func goCandidates(sessions []Session, opts SearchOptions, compiled []*regexp.Regexp) map[string]bool {
+	scanner := newSourceScanner(opts, compiled)
+	jobs := make(chan string)
+	matches := make([]map[string]bool, min(8, len(sessions)))
 	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for session := range jobs {
-				results <- result{session: session, match: rawFileMatches(session.Path, opts)}
-			}
-		}()
-	}
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-	go func() {
-		for _, session := range sessions {
-			jobs <- session
-		}
-		close(jobs)
-	}()
-	var out []Session
-	for r := range results {
-		if r.match {
-			out = append(out, r.session)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
-	return out, nil
-}
-
-func rawFileMatches(path string, opts SearchOptions) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	var compiled []*regexp.Regexp
-	if opts.Regex {
-		compiled, err = compileQueries(opts)
-		if err != nil {
-			return false
-		}
-	}
-	found := make([]bool, len(opts.Queries))
-	r := bufio.NewReaderSize(f, 256*1024)
-	for {
-		line, readErr := r.ReadString('\n')
-		hay := line
-		if !opts.CaseSensitive && !opts.Regex {
-			hay = strings.ToLower(hay)
-		}
-		for i, query := range opts.Queries {
-			if found[i] {
-				continue
-			}
-			if opts.Regex {
-				found[i] = compiled[i].MatchString(line)
-			} else {
-				needle := query
-				if !opts.CaseSensitive {
-					needle = strings.ToLower(needle)
-				}
-				found[i] = strings.Contains(hay, needle)
-			}
-		}
-		if opts.Mode == SearchAny {
-			for _, ok := range found {
-				if ok {
-					return true
+	for i := range matches {
+		matches[i] = map[string]bool{}
+		wg.Go(func() {
+			for path := range jobs {
+				match, err := scanner.matches(path)
+				// Keep a damaged file so that parsing reports it.
+				if match || err != nil && isCompressed(path) {
+					matches[i][path] = true
 				}
 			}
-		} else if allTrue(found) {
-			return true
-		}
-		if readErr != nil {
-			return false
-		}
+		})
 	}
+	for _, session := range sessions {
+		jobs <- session.Path
+	}
+	close(jobs)
+	wg.Wait()
+	out := map[string]bool{}
+	for _, set := range matches {
+		maps.Copy(out, set)
+	}
+	return out
 }
 
 func searchCacheDir() string {
 	return filepath.Join(cacheBaseDir(), "search-v2")
 }
 
+// searchCacheKey keeps one index slot for a session in either storage form.
+func searchCacheKey(path string) string { return cacheKey(plainPath(path)) }
+
 func searchCachePath(path string) string {
-	return filepath.Join(searchCacheDir(), cacheKey(path)+".json.gz")
+	return filepath.Join(searchCacheDir(), searchCacheKey(path)+".json.gz")
 }
 
 func searchCacheTextPath(path string) string {
-	return filepath.Join(searchCacheDir(), cacheKey(path)+".txt")
+	return filepath.Join(searchCacheDir(), searchCacheKey(path)+".txt")
 }
 
 func searchCacheMetaPath(path string) string {
-	return filepath.Join(searchCacheDir(), cacheKey(path)+".meta.json")
+	return filepath.Join(searchCacheDir(), searchCacheKey(path)+".meta.json")
 }
 
 func loadSearchCacheMeta(session Session) (searchCacheMeta, bool) {
@@ -503,7 +484,9 @@ func writeSearchCache(session Session, blocks []Block) error {
 		return err
 	}
 	tmp := f.Name()
-	gz := gzip.NewWriter(f)
+	// gzip writes in very small pieces.
+	buffered := bufio.NewWriterSize(f, 64*1024)
+	gz := gzip.NewWriter(buffered)
 	entry := searchCacheEntry{
 		Version: searchCacheVersion, Path: session.Path, Size: session.Size,
 		ModUnixNano: session.ModTime.UnixNano(), Session: session, Blocks: stripRawBlocks(blocks),
@@ -511,6 +494,9 @@ func writeSearchCache(session Session, blocks []Block) error {
 	err = json.NewEncoder(gz).Encode(entry)
 	if closeErr := gz.Close(); err == nil {
 		err = closeErr
+	}
+	if flushErr := buffered.Flush(); err == nil {
+		err = flushErr
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
@@ -619,8 +605,10 @@ func GetIndexStatus(sessions []Session) IndexStatus {
 }
 
 func RebuildIndex(sessions []Session, progress func(done, total int, session Session)) (IndexStatus, error) {
-	var firstErr error
-	for i, session := range sessions {
+	var mu sync.Mutex
+	done := 0
+	errs := make([]error, len(sessions))
+	forEachSession(sessions, func(i int, session Session) {
 		session = refreshSessionStat(session)
 		tr, err := ParseFile(session.Path)
 		if err == nil {
@@ -628,14 +616,20 @@ func RebuildIndex(sessions []Session, progress func(done, total int, session Ses
 			session = HydrateSessionFromTranscript(session, tr)
 			err = writeSearchCache(session, tr.Blocks)
 		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs[i] = err
+		mu.Lock()
+		defer mu.Unlock()
+		done++
 		if progress != nil {
-			progress(i+1, len(sessions), session)
+			progress(done, len(sessions), session)
+		}
+	})
+	for _, err := range errs {
+		if err != nil {
+			return GetIndexStatus(sessions), err
 		}
 	}
-	return GetIndexStatus(sessions), firstErr
+	return GetIndexStatus(sessions), nil
 }
 
 func ClearIndex() error {

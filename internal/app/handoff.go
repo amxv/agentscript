@@ -78,7 +78,7 @@ func printHandoffHelp(w io.Writer) {
 		"Usage:",
 		"  agentscript handoff <path-or-session-id> [flags]",
 		"  agentscript continue <path-or-session-id> [flags]",
-		"  agentscript <path.jsonl> [flags]        # bare-path shortcut",
+		"  agentscript <path.jsonl[.zst]> [flags]  # bare-path shortcut",
 		"",
 		"Important flags:",
 		"  --last 40             recent visible handoff blocks to include; 0 means all",

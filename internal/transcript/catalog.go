@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
-const catalogCacheVersion = 3
+const catalogCacheVersion = 4
 
 var catalogTTL = 30 * time.Second
 
@@ -38,6 +40,7 @@ func DiscoverCached(limit int, provider Provider, roots []string, refresh bool) 
 }
 
 func HydrateSessionCached(session Session) Session {
+	session.Path = storedTranscript(session.Path)
 	if meta, ok := loadSearchCacheMeta(session); ok {
 		merged := mergeSession(session, meta.Session)
 		if merged.FirstPrompt == "" {
@@ -53,9 +56,16 @@ func HydrateSessions(sessions []Session, limit int) []Session {
 		limit = len(sessions)
 	}
 	out := append([]Session(nil), sessions...)
-	for i := 0; i < limit; i++ {
-		out[i] = HydrateSessionCached(out[i])
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(8, limit) {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < limit; i = int(next.Add(1)) - 1 {
+				out[i] = HydrateSessionCached(out[i])
+			}
+		})
 	}
+	wg.Wait()
 	return out
 }
 

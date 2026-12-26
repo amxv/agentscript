@@ -512,10 +512,10 @@ func runSearch(args []string, stdout io.Writer) error {
 		}
 		for _, m := range group.Hits {
 			if m.EndIndex > m.Block.Index {
-				summary := strings.TrimPrefix(transcript.FormatSummaryBlock(m.Block), fmt.Sprintf("#%03d ", m.Block.Index))
+				summary := strings.TrimPrefix(m.Summary, fmt.Sprintf("#%03d ", m.Block.Index))
 				_, _ = fmt.Fprintf(writer, "    #%03d–#%03d %s\n", m.Block.Index, m.EndIndex, summary)
 			} else {
-				_, _ = fmt.Fprintf(writer, "    %s\n", transcript.FormatSummaryBlock(m.Block))
+				_, _ = fmt.Fprintf(writer, "    %s\n", m.Summary)
 			}
 			if m.Snippet != "" {
 				_, _ = fmt.Fprintf(writer, "      %s\n", m.Snippet)
@@ -805,12 +805,13 @@ func printRootHelp(w io.Writer) {
 		"Agent handoff:",
 		"  If a user gives you a transcript path and asks you to continue, run `agentscript handoff <path>` first.",
 		"  A bare transcript path also works: `agentscript /path/to/session.jsonl`.",
+		"  Compressed Codex sessions (.jsonl.zst) work everywhere a transcript does.",
 		"",
 		"Examples:",
 		"  agentscript handoff ~/.codex/sessions/.../rollout.jsonl",
 		"  agentscript /path/to/session.jsonl",
 		"  agentscript open ~/.claude/projects/.../session.jsonl",
-		"  agentscript open --path ~/.codex/sessions/.../rollout.jsonl --hide-thinking",
+		"  agentscript open --path ~/.codex/sessions/.../rollout.jsonl.zst --hide-thinking",
 		"  agentscript codex 019f91bc-123f-7692-8a78-21e54d6677e6",
 		"  agentscript open transcript.jsonl --slice 0:100 --out context.md --format md",
 		"  agentscript slice transcript.jsonl 100: --messages-only",
@@ -850,6 +851,7 @@ func printOpenHelp(w io.Writer) {
 		"  --provider name        restrict latest/picker to claude, codex, or antigravity",
 		"  --since 30d            restrict latest/picker discovery by recency",
 		"",
+		"Compressed Codex sessions (.jsonl.zst) open directly or by their original .jsonl path.",
 		"Use --last-turns as the selection on its own. JSON pages include next.index and next.command when truncated.",
 		"",
 		"Examples:",
@@ -871,6 +873,7 @@ func printCodexHelp(w io.Writer) {
 		"  Uses $CODEX_HOME/sessions when it exists.",
 		"  Falls back to ~/.codex/sessions.",
 		"  Override lookup with --roots <path>.",
+		"  Finds sessions that Codex has compressed (.jsonl.zst) too.",
 		"",
 		"Examples:",
 		"  agentscript codex 019f91bc-123f-7692-8a78-21e54d6677e6",
@@ -931,6 +934,7 @@ func printSearchHelp(w io.Writer) {
 		"",
 		"By default all query arguments must match the same block and all discovered history is searched.",
 		"Use --any for OR matching, --near N for multi-block proximity, and --latest N to limit history.",
+		"The first search over a long history is slower: it reads compressed Codex sessions and indexes matches.",
 		"",
 		"Important flags:",
 		"  --project name         filter by normalized project/cwd",
@@ -955,6 +959,8 @@ func printListHelp(w io.Writer) {
 		"",
 		"Usage:",
 		"  agentscript list [--latest 50] [--provider claude|codex|antigravity] [--project name] [--since 30d]",
+		"",
+		"Compressed Codex sessions (.jsonl.zst) are listed once, as the plain file when both exist.",
 	)
 }
 

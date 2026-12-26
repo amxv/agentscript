@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"unicode"
@@ -48,8 +47,8 @@ const imageAttachment = "[Image attachment]"
 const maxJSONLineSize = 32 * 1024 * 1024
 
 func ParseFile(path string) (Transcript, error) {
-	path = NormalizeTranscriptPath(path)
-	data, err := os.ReadFile(path)
+	path = storedTranscript(NormalizeTranscriptPath(path))
+	data, err := readTranscript(path)
 	if err != nil {
 		return Transcript{}, err
 	}

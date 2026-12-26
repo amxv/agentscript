@@ -29,6 +29,7 @@ type Match struct {
 	Session  Session `json:"session"`
 	Block    Block   `json:"block"`
 	EndIndex int     `json:"end_index,omitempty"`
+	Summary  string  `json:"summary,omitempty"`
 	Snippet  string  `json:"snippet,omitempty"`
 }
 

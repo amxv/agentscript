@@ -77,8 +77,14 @@ func discoverTranscript(path string, hint Provider, metadata map[string]map[stri
 		return Session{}, false
 	}
 	s := Session{Path: path, Provider: hint, Title: titleFromPath(path)}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".jsonl":
+	ext := transcriptExt(path)
+	switch ext {
+	case plainExt, compressedExt:
+		// Only Codex compresses sessions. When both forms exist it reads and
+		// appends to the plain one, so the compressed one is a stale leftover.
+		if ext == compressedExt && (hint == ProviderClaude || hint == ProviderAntigravity || isFile(plainPath(path))) {
+			return Session{}, false
+		}
 		if dir := agySessionDir(path); dir != "" {
 			if path != preferredAgyLog(dir) {
 				return Session{}, false
@@ -167,7 +173,7 @@ func providerFromPath(path string) Provider {
 }
 
 func detectProviderFile(path string) Provider {
-	f, err := os.Open(path)
+	f, err := openTranscript(path)
 	if err != nil {
 		return ProviderUnknown
 	}
@@ -183,7 +189,7 @@ func detectProviderFile(path string) Provider {
 }
 
 func HydrateSession(session Session) Session {
-	f, err := os.Open(session.Path)
+	f, err := openTranscript(session.Path)
 	if err != nil {
 		return session
 	}
@@ -403,7 +409,7 @@ func ResolveCodexSessionID(sessionID string, roots []string) (string, error) {
 			if session.Provider != ProviderCodex && session.Provider != ProviderUnknown {
 				continue
 			}
-			base := strings.ToLower(strings.TrimSuffix(filepath.Base(session.Path), filepath.Ext(session.Path)))
+			base := strings.ToLower(transcriptName(session.Path))
 			if base == sessionID || strings.HasSuffix(base, "-"+sessionID) {
 				matches = append(matches, session.Path)
 			}
@@ -460,7 +466,7 @@ func expandHome(path string) string {
 }
 
 func titleFromPath(path string) string {
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	base := transcriptName(path)
 	parent := filepath.Base(filepath.Dir(path))
 	if parent != "." && parent != "" {
 		return fmt.Sprintf("%s / %s", parent, base)

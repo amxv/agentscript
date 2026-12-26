@@ -37,11 +37,12 @@ agentscript continue /path/to/transcript.jsonl
 agentscript /path/to/transcript.jsonl
 ```
 
-You can also use a full Claude/Codex/Antigravity session UUID instead of a path, or paste a `file://` URL:
+You can also use a full Claude/Codex/Antigravity session UUID instead of a path, or paste a `file://` URL. Every command that takes a transcript also reads the `.jsonl.zst` files that Codex makes from older sessions:
 
 ```bash
 agentscript handoff 019f91bc-123f-7692-8a78-21e54d6677e6
 agentscript handoff 'file:///Users/me/.codex/sessions/.../rollout.jsonl'
+agentscript handoff ~/.codex/sessions/.../rollout.jsonl.zst
 ```
 
 Useful handoff controls:
@@ -84,6 +85,8 @@ Run `agentscript open` with no path to launch the latest-transcript picker. Disc
 ~/.codex/sessions
 ~/.gemini/antigravity-cli/brain
 ```
+
+Codex compresses a session that has been idle for a week from `.jsonl` to `.jsonl.zst`, and restores the plain file when you resume it. Discovery, search and session ID lookup cover both. A path to one form opens the other when only that one exists, so paths saved before compression keep working. When both exist, an explicit path opens the file it names, and discovery lists the session once using the plain file, because that is the one Codex reads and appends to. Compressed sessions are decoded in memory and never unpacked on disk.
 
 Antigravity keeps one directory per conversation UUID. On macOS and Linux the log is `$HOME/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`. On Windows it is `%USERPROFILE%\.gemini\antigravity-cli\brain\<uuid>\.system_generated\logs\transcript.jsonl`. Discovery prefers the populated `transcript_full.jsonl` in that directory, which includes reasoning and longer results, and skips duplicate chunks. For a custom ACP profile or Gemini directory, pass the corresponding `brain` directory with `--roots`. [Google's transcript path reference](https://antigravity.google/docs/hooks/) and [platform-specific CLI directories](https://antigravity.google/docs/remote-control/).
 
@@ -256,7 +259,7 @@ agentscript search YOLO --case-sensitive
 
 Results are grouped by session and include matching stable block indexes plus both a ready-to-run `agentscript handoff ...` continuation command and an `agentscript open ... --around <index>` inspection command. `--limit` controls how many matching sessions are printed and `--hits` controls matches shown per session. `--latest N` is an explicit history filter rather than the default search scope.
 
-Search uses an incremental normalized cache. Each indexed session gets a small metadata marker, a normalized text sidecar for fast candidate lookup, and a compressed structured block cache used to verify exact search semantics. Uncached history is candidate-filtered first and only matching transcripts are parsed. If `rg` is installed it is used as an accelerator, with a pure-Go fallback.
+Search uses an incremental normalized cache. Each indexed session gets a small metadata marker, a normalized text sidecar for fast candidate lookup, and a compressed structured block cache used to verify exact search semantics. Uncached history is candidate-filtered first and only matching transcripts are parsed. If `rg` is installed it is used as an accelerator for the index and for plain transcripts. Compressed Codex sessions are always scanned by agentscript itself, so the first search over a long history reads all of it. A term that matches many sessions also has to index them, and the index can grow to several gigabytes. `--since` and `--project` narrow both.
 
 Inspect or prebuild the normalized cache:
 

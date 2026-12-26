@@ -20,7 +20,7 @@ agentscript --version
 ```bash
 agentscript handoff <path-or-session-id>
 agentscript continue <path-or-session-id>
-agentscript <path.jsonl>
+agentscript <path.jsonl[.zst]>
 ```
 
 It emits Markdown by default and includes current-task requests, recent work, changed files, task-scoped activity, and drill-down commands. Copied `file://` URLs and quoted `~` paths are normalized automatically.
@@ -49,6 +49,8 @@ agentscript open --latest 1 [flags]
 ```
 
 On Windows, use drive paths, UNC paths, and extended paths such as `\\?\C:\logs\session.jsonl`. Use `file:///C:/logs/session.jsonl` for a drive or `file://server/share/session.jsonl` for a share. The same input syntax works for other commands that take transcript paths.
+
+Any command that takes a transcript path also reads a compressed Codex session (`.jsonl.zst`). If the path you give does not exist but the session is stored in the other form, plain or compressed, that file is opened instead. If both exist, the one you name is opened; discovery and session ID lookup use the plain one, because Codex reads and appends to it. A compressed file that is cut short or corrupt gives an error naming the file, and search counts it in `parse_errors` in its JSON `stats`.
 
 Use `agentscript antigravity <uuid>` (alias `agy`) to open an Antigravity CLI conversation by ID. Add `--roots <brain-directory>` for a custom profile. The provider flag is `--provider antigravity`.
 
@@ -167,7 +169,7 @@ Search flags:
 
 ## Index
 
-The normalized search cache is incremental. Indexed sessions use a metadata marker, normalized text sidecar, and compressed structured block cache. Candidate lookup runs against the normalized text first; only matching structured entries are decoded. Uncached transcripts are candidate-filtered before parsing.
+The normalized search cache is incremental. Indexed sessions use a metadata marker, normalized text sidecar, and compressed structured block cache. Candidate lookup runs against the normalized text first; only matching structured entries are decoded. Uncached transcripts are candidate-filtered before parsing, which for compressed Codex sessions means decoding each one until it matches. Limit a first search over a long history with `--since`, `--project`, or `--latest`.
 
 ```bash
 agentscript index status

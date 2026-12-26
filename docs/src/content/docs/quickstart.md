@@ -37,7 +37,7 @@ agentscript continue /path/to/transcript.jsonl
 agentscript /path/to/transcript.jsonl
 ```
 
-Full session UUIDs and `file://` transcript URLs are accepted too.
+Full session UUIDs, `file://` transcript URLs, and compressed Codex sessions (`.jsonl.zst`) are accepted too.
 
 ## Open a transcript
 
@@ -63,6 +63,8 @@ By default, agentscript discovers transcripts in:
 ~/.codex/sessions
 ~/.gemini/antigravity-cli/brain
 ```
+
+Codex compresses sessions that have been idle for a week to `.jsonl.zst`. They are listed, searched, and opened like any other session, and the original `.jsonl` path still opens them.
 
 Antigravity keeps one directory per conversation UUID. On macOS and Linux the log is `$HOME/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`. On Windows it is `%USERPROFILE%\.gemini\antigravity-cli\brain\<uuid>\.system_generated\logs\transcript.jsonl`. Discovery prefers the populated `transcript_full.jsonl` in that directory, which includes reasoning and longer results, and skips duplicate chunks. For a custom ACP profile or Gemini directory, pass the corresponding `brain` directory with `--roots`. [Google's transcript path reference](https://antigravity.google/docs/hooks/) and [platform-specific CLI directories](https://antigravity.google/docs/remote-control/).
 

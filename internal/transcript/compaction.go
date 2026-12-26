@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 )
@@ -143,8 +142,8 @@ type usageCandidate struct {
 }
 
 func InspectCompactionsFile(path string) (CompactionReport, error) {
-	path = NormalizeTranscriptPath(path)
-	data, err := os.ReadFile(path)
+	path = storedTranscript(NormalizeTranscriptPath(path))
+	data, err := readTranscript(path)
 	if err != nil {
 		return CompactionReport{}, err
 	}

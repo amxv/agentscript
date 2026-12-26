@@ -87,19 +87,20 @@ func filterSessions(sessions []transcript.Session, project, since string) ([]tra
 		return nil, err
 	}
 	projectNeedle := strings.ToLower(strings.TrimSpace(project))
-	out := make([]transcript.Session, 0, len(sessions))
+	recent := make([]transcript.Session, 0, len(sessions))
 	for _, session := range sessions {
-		if !cutoff.IsZero() && session.ModTime.Before(cutoff) {
-			continue
+		if cutoff.IsZero() || !session.ModTime.Before(cutoff) {
+			recent = append(recent, session)
 		}
-		if projectNeedle != "" {
-			session = transcript.HydrateSessionCached(session)
-			hay := strings.ToLower(session.Project + "\n" + session.CWD)
-			if !strings.Contains(hay, projectNeedle) {
-				continue
-			}
+	}
+	if projectNeedle == "" {
+		return recent, nil
+	}
+	out := make([]transcript.Session, 0, len(recent))
+	for _, session := range transcript.HydrateSessions(recent, 0) {
+		if strings.Contains(strings.ToLower(session.Project+"\n"+session.CWD), projectNeedle) {
+			out = append(out, session)
 		}
-		out = append(out, session)
 	}
 	return out, nil
 }

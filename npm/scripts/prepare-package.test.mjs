@@ -23,7 +23,7 @@ test('npm stage includes runnable CLI with Go fallback but excludes docs and tes
   const pkg = JSON.parse(readFileSync(path.join(output, 'package.json'), 'utf8'));
   assert.equal(pkg.version, '9.8.7');
   assert.deepEqual(pkg.scripts, { postinstall: 'node scripts/postinstall.js' });
-  for (const item of ['go.mod', 'README.md', 'LICENSE', `bin/${pkg.config.cliBinaryName}.js`, 'scripts/postinstall.js', `cmd/${pkg.config.cliBinaryName}/main.go`]) {
+  for (const item of ['go.mod', 'go.sum', 'README.md', 'LICENSE', `bin/${pkg.config.cliBinaryName}.js`, 'scripts/postinstall.js', `cmd/${pkg.config.cliBinaryName}/main.go`]) {
     assert.ok(existsSync(path.join(output, item)), `missing ${item}`);
   }
   for (const item of ['docs', 'astro.config.mjs', 'bun.lock', 'src', 'package-lock.json']) {

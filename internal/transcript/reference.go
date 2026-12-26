@@ -3,7 +3,6 @@ package transcript
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -62,19 +61,20 @@ func LooksLikeTranscriptReference(value string) bool {
 		return false
 	}
 	lower := strings.ToLower(trimmed)
-	return strings.HasSuffix(lower, ".jsonl") || (strings.HasSuffix(lower, ".json") && readAgyExport(NormalizeTranscriptPath(trimmed)) != nil) || strings.HasPrefix(lower, "file://") || IsSessionID(trimmed)
+	return strings.HasSuffix(lower, plainExt) || strings.HasSuffix(lower, compressedExt) || (strings.HasSuffix(lower, ".json") && readAgyExport(NormalizeTranscriptPath(trimmed)) != nil) || strings.HasPrefix(lower, "file://") || IsSessionID(trimmed)
 }
 
-// ResolveSessionReference accepts an existing transcript path, a file:// URL,
-// or a full provider session UUID. Session IDs are resolved from
-// the cached default/custom transcript catalog.
+// ResolveSessionReference accepts a transcript path, a file:// URL, or a full
+// provider session UUID. A path resolves to the file that exists, plain or
+// compressed. Session IDs are resolved from the cached default/custom
+// transcript catalog.
 func ResolveSessionReference(value string, roots []string) (string, error) {
-	path := NormalizeTranscriptPath(value)
-	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+	path := storedTranscript(NormalizeTranscriptPath(value))
+	if isFile(path) {
 		return path, nil
 	}
 
-	token := strings.ToLower(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	token := strings.ToLower(transcriptName(path))
 	if !IsSessionID(token) {
 		return "", fmt.Errorf("transcript %q was not found", value)
 	}
@@ -94,7 +94,7 @@ func resolveUUID(token string, roots []string, provider Provider) (string, error
 		}
 		var matches []string
 		for _, session := range sessions {
-			base := strings.ToLower(strings.TrimSuffix(filepath.Base(session.Path), filepath.Ext(session.Path)))
+			base := strings.ToLower(transcriptName(session.Path))
 			if base == token || strings.HasSuffix(base, "-"+token) || strings.EqualFold(session.ID, token) {
 				matches = append(matches, session.Path)
 			}
