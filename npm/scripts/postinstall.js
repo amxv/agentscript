@@ -30,7 +30,11 @@ const goarchMap = {
 };
 
 const goos = goosMap[process.platform];
-const goarch = goarchMap[process.arch];
+// Node reports x64 when it runs under Rosetta, so ask for the chip itself.
+const x64OnMac = process.platform === "darwin" && process.arch === "x64";
+const intelMac = x64OnMac &&
+  spawnSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).stdout?.trim() !== "1";
+const goarch = x64OnMac ? "arm64" : goarchMap[process.arch];
 
 const rootDir = path.resolve(__dirname, "..");
 const binDir = path.join(rootDir, "bin");
@@ -43,6 +47,11 @@ function buildLdflags(version) {
 }
 
 async function main() {
+  if (intelMac) {
+    console.error(`${cliName} needs a Mac with Apple silicon.`);
+    process.exit(1);
+  }
+
   if (!goos || !goarch) {
     console.warn(`Unsupported platform/arch: ${process.platform}/${process.arch}`);
     fallbackBuildOrExit();

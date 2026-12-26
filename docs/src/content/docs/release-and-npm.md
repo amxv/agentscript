@@ -21,7 +21,7 @@ That creates and pushes `v0.5.0`.
 The GitHub Actions workflow:
 
 1. runs Go and Node quality checks
-2. builds binaries for all six targets and checks that `agentscript --version` reports the version from the tag on each platform
+2. builds binaries for all five targets and checks that `agentscript --version` reports the version from the tag on each platform
 3. generates SHA-256 checksums and uploads the manifest with the binaries to a GitHub Release
 4. publishes the npm package with the version from the tag
 
@@ -44,7 +44,7 @@ agentscript_windows_arm64.exe
 
 ## Verify release binaries
 
-Each release includes `checksums.txt` in standard `sha256sum` format, with one SHA-256 digest and filename per binary. Download the manifest and all six binaries into the same directory, then run one of these commands in that directory:
+Each release includes `checksums.txt` in standard `sha256sum` format, with one SHA-256 digest and filename per binary. Download the manifest and all five binaries into the same directory, then run one of these commands in that directory:
 
 ```bash
 sha256sum -c checksums.txt

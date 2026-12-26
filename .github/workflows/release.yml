@@ -53,9 +53,6 @@ jobs:
       matrix:
         include:
           - goos: darwin
-            goarch: amd64
-            runner: macos-15-intel
-          - goos: darwin
             goarch: arm64
             runner: macos-15
           - goos: linux
@@ -117,7 +114,7 @@ jobs:
         working-directory: dist
         shell: bash
         run: |
-          sha256sum "${CLI_BINARY}"_{darwin,linux}_{amd64,arm64} \
+          sha256sum "${CLI_BINARY}"_darwin_arm64 "${CLI_BINARY}"_linux_{amd64,arm64} \
             "${CLI_BINARY}"_windows_{amd64,arm64}.exe > checksums.txt
 
       - name: Publish GitHub release assets
